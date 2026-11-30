@@ -1,0 +1,7 @@
+# Replace the domain; Caddy obtains and renews its HTTPS certificate.
+licenses.example.com {
+    request_body {
+        max_size 4KB
+    }
+    reverse_proxy 127.0.0.1:8840
+}
