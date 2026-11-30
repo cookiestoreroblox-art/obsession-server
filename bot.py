@@ -44,6 +44,11 @@ class Bot(discord.Client):
     async def on_ready(self):
         print(f"bot ready as {self.user} (id {self.user.id}); guilds: {len(self.guilds)}",
               flush=True)
+        try:
+            await self.change_presence(status=discord.Status.online,
+                                       activity=discord.Game("Obsession | /help"))
+        except Exception:
+            pass
         if not self._keepalive or self._keepalive.done():
             self._keepalive = asyncio.create_task(self._keep_alive())
 
