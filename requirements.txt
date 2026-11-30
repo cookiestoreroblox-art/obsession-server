@@ -1,0 +1,4 @@
+discord.py==2.7.1
+python-dotenv==1.2.4
+requests==2.34.2
+cryptography==50.0.2
