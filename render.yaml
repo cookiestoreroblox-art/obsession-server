@@ -1,0 +1,23 @@
+# Free plan: one Docker web service, HTTPS domain, no card. Data lives in Turso, so the
+# ephemeral filesystem of a free service never loses a key.
+services:
+  - type: web
+    name: obsession
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: OPOSSUM_BIND
+        value: 0.0.0.0
+      - key: RESET_COOLDOWN_H
+        value: "168"
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: OPOSSUM_ADMIN_SECRET
+        generateValue: true
