@@ -229,22 +229,25 @@ class Bot(discord.Client):
 
         Render stops a free service after 15 minutes without traffic. The Discord
         gateway keeps an outbound socket open, which is not counted as traffic, so the
-        bot pings itself every 240 s. Success is logged once an hour to keep logs small.
+        bot pings itself every 240 s. One summary line an hour keeps the log readable
+        while still proving the loop is alive; every failure is logged immediately.
         """
         url = API_BASE + "/health"
-        last_log = 0.0
+        pings, failures, last_log = 0, 0, 0.0
         LOG.info("keep-alive started, pinging %s every %ss", url, KEEPALIVE_SECONDS)
         while not self.is_closed():
             try:
                 await asyncio.to_thread(urllib.request.urlopen, url, None, 20)
-                now = time.monotonic()
-                if not last_log or now - last_log >= 3600:
-                    last_log = now
-                    LOG.info("keep-alive ping ok")
+                pings += 1
             except asyncio.CancelledError:
                 raise
             except Exception as problem:
-                LOG.warning("keep-alive ping failed: %s", problem)
+                failures += 1
+                LOG.warning("keep-alive ping %d failed: %s", pings + failures, problem)
+            now = time.monotonic()
+            if now - last_log >= 3600 or (last_log == 0.0 and pings):
+                last_log = now
+                LOG.info("keep-alive: %d pings ok, %d failed so far", pings, failures)
             await asyncio.sleep(KEEPALIVE_SECONDS)
 
 
