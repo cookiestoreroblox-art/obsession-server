@@ -318,11 +318,93 @@ class Handler(BaseHTTPRequestHandler):
         LOG.info("Published client %s for Roblox %s, %s bytes verified.", values[0], values[1], remote[0])
         self.send_json(200, {"ok": True, "id": created, "client_version": values[0]})
 
+    # ------------------------------------------- web activation (added by keygen) ---
+    # The Discord bot calls db.redeem_key/db.register with a Discord id; a key delivered
+    # without Discord needs the same two steps over HTTP. Both handlers reuse db verbatim,
+    # so /v1/redeem and /v1/register behave exactly like /key and /register in the bot.
+    def key_owner(self, key, supplied):
+        """Numeric owner id: the caller's Discord id, or one derived from the key itself."""
+        if supplied is not None:
+            if not db.valid_discord(supplied):
+                raise ValueError("invalid_discord")
+            return supplied
+        # Mirrored in keygen.py. 14 hex digits + 1 stays below 2^56, i.e. below every
+        # Discord snowflake, so a synthetic owner never collides with a real account id.
+        return str(1 + int(db.sha(key)[:14], 16))
+
+    def key_expiry(self, key):
+        """Expiry recorded by keygen.py, or 0 when the key has none (schema unchanged)."""
+        try:
+            with db.conn() as connection:
+                row = connection.execute("SELECT expires_at FROM keygen_meta WHERE key=?",
+                                         (key,)).fetchone()
+        except Exception:
+            return 0  # no metadata table on this backend yet; nothing recorded
+        return int(row["expires_at"] or 0) if row else 0
+
+    def out_of_date(self, key):
+        expiry = self.key_expiry(key)
+        if not expiry or expiry > int(time.time()):
+            return False
+        self.fail(403, "key_expired")
+        return True
+
+    def activate(self, body):
+        if "key" not in body or not set(body) <= {"key", "discord_id"} or \
+                not isinstance(body["key"], str):
+            raise ValueError("invalid_fields")
+        key = body["key"].strip().upper()
+        if not db.KEY_RE.fullmatch(key):
+            self.fail(403, "invalid_key")
+            return
+        owner = self.key_owner(key, body.get("discord_id"))
+        if self.out_of_date(key):
+            return
+        if not db.redeem_key(key, owner):
+            self.fail(403, "invalid_key")  # unknown, revoked, or used by another owner
+            return
+        self.send_json(200, {"ok": True, "owner": owner})
+
+    def register_account(self, body):
+        required = {"key", "login", "password", "hwid"}
+        if not required <= set(body) or not set(body) <= required | {"discord_id"}:
+            raise ValueError("invalid_fields")
+        for name in required:
+            if not isinstance(body[name], str):
+                raise ValueError("invalid_fields")
+        key = body["key"].strip().upper()
+        if not db.KEY_RE.fullmatch(key):
+            self.fail(403, "invalid_key")
+            return
+        if not db.LOGIN_RE.fullmatch(body["login"]) or not db.valid_password(body["password"]):
+            self.fail(400, "invalid_credentials")
+            return
+        if not db.HWID_RE.fullmatch(body["hwid"]):
+            self.fail(400, "invalid_hwid")
+            return
+        owner = self.key_owner(key, body.get("discord_id"))
+        if self.out_of_date(key):
+            return
+        if not db.redeem_key(key, owner):  # registering implies activating the key
+            self.fail(403, "invalid_key")
+            return
+        bound, error = db.register(owner, body["login"], body["password"])
+        if error:
+            self.fail({"login_taken": 409, "already_registered": 409}.get(error, 403), error)
+            return
+        # db.register takes no hwid; bind this machine now so the first /v1/login from it
+        # succeeds and any other machine is refused as hwid_mismatch.
+        with db.conn(write=True) as connection:
+            connection.execute("UPDATE accounts SET hwid=? WHERE key=? AND hwid IS NULL",
+                               (body["hwid"], bound))
+        self.send_json(200, {"ok": True, "login": body["login"], "owner": owner})
+
     def do_POST(self):
         try:
             route = self.path
             if route not in {"/admin/generate_key", "/admin/revoke", "/v1/client-versions",
-                             "/v1/login", "/v1/verify", "/v1/logout"}:
+                             "/v1/login", "/v1/verify", "/v1/logout",
+                             "/v1/redeem", "/v1/register"}:
                 self.fail(404, "not_found")
                 return
             # Ignore untrusted X-Forwarded-For. Limits apply to the socket peer.
@@ -365,6 +447,11 @@ class Handler(BaseHTTPRequestHandler):
                         self.fail(401, "invalid_session")
                         return
                     self.send_json(200, {"ok": True, "token": token, **info})
+            elif route in {"/v1/redeem", "/v1/register"}:
+                if route == "/v1/redeem":
+                    self.activate(body)
+                else:
+                    self.register_account(body)
             else:
                 if set(body) != {"hwid"} or not isinstance(body["hwid"], str) or not db.HWID_RE.fullmatch(body["hwid"]):
                     raise ValueError("invalid_fields")
