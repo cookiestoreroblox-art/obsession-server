@@ -354,9 +354,9 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.server.limiter.allow(self.client_address[0], db.sha(body["login"].lower())):
                         self.fail(429, "rate_limited")
                         return
-                print("LOGIN", repr(body["login"]), len(body["password"]), body["hwid"], flush=True)
+                # Never log the password or the HWID: only that an attempt arrived.
+                LOG.debug("login attempt for %r", body["login"][:32] if isinstance(body["login"], str) else "?")
                 token, error = db.login(body["login"], body["password"], body["hwid"], self.server.session_ttl)
-                print("LOGIN ->", error, flush=True)
                 if error:
                     self.fail(403 if error in {"key_revoked", "hwid_mismatch"} else 401, error)
                 else:
@@ -403,8 +403,10 @@ def main():
         signing = load_signing()
     except (ValueError, OSError) as error:
         raise SystemExit(f"Configure OPOSSUM_SIGNING_KEY (and OPOSSUM_SIGNING_PUB): {error}.")
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+                        datefmt="%Y-%m-%d %H:%M:%S")
     db.init()
-    logging.basicConfig(level=logging.INFO)
     with Server((host, port), secret, ttl, signing) as server:
         LOG.info("License API listening on loopback port %s; game execution is not provided by this service.", port)
         try:
