@@ -9,7 +9,7 @@ Roblox по-прежнему исполняется оригинальным Pot
 | Файл | Назначение |
 | --- | --- |
 | `api.py` | HTTP API лицензий, слушает только loopback за HTTPS-прокси |
-| `bot.py` | Discord-бот: `/key`, `/getlauncher`, `/register`, `/resethwid`, `/info`, `/help` |
+| `bot.py` | Discord-бот: `/key`, `/getlauncher`, `/register`, `/resethwid`, `/stats`, `/info`, `/help` |
 | `db.py` | SQLite-хранилище: ключи, аккаунты, HWID, сессии |
 | `manage.py` | локальная выдача/отзыв ключей без Discord |
 | `opossum_keys.py` | плагин FunPayCardinal: автовыдача ключа после оплаты |
@@ -118,6 +118,28 @@ FunPay-режим: положить `opossum_keys.py` в `plugins/` Cardinal, в
 5. Сменил ПК — `/resethwid` (кулдаун `RESET_COOLDOWN_H`, по умолчанию 168 ч — раз в неделю).
 6. `Run`/F5 в Opossum перед каждой отправкой заново вызывает `/v1/verify`,
    поэтому отзыв ключа и сброс HWID действуют без перезапуска клиента.
+
+### Команды бота
+
+Все семь команд работают и в канале сервера, и в личных сообщениях бота
+(команды user-installable: `integration_types [0,1]`, `contexts [0,1,2]`).
+**Ни один ответ не ephemeral** — под ответом нет пометки «only you can see this»,
+так что шаги установки видит весь канал.
+
+| Команда | Что делает |
+| --- | --- |
+| `/key <key>` | Привязывает ключ к Discord-ID и присылает `Obsession-Setup.exe` (3.2 МБ, API `https://obsession-9hxy.onrender.com` уже внутри) |
+| `/getlauncher` | Повторно присылает установщик; без ключа объясняет, что сначала `/key` |
+| `/register <login> <password>` | Создаёт аккаунт Obsession; понятные ошибки для занятого логина и слабого пароля |
+| `/resethwid` | Сбрасывает привязку к ПК раз в `RESET_COOLDOWN_H` и пишет, когда будет следующий сброс |
+| `/stats` | Состояние сервиса, отклик API и БД, счётчики ключей/аккаунтов/сессий, ваша привязка |
+| `/info` | Что такое Obsession |
+| `/help` | Пошаговая установка |
+
+Если база (Turso) или API не отвечают, бот отвечает «service is waking up…»
+вместо молчания; `/getlauncher` при сбое загрузки файла даёт прямую ссылку на
+установщик в этом репозитории. Задача `_keep_alive` пингует `/health` каждые
+240 с, чтобы бесплатный инстанс Render не засыпал (в логах — `keep-alive ping ok`).
 
 ## 6. Сборка клиента и ZIP
 
