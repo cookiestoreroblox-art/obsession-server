@@ -415,6 +415,40 @@ def has_active_key(discord_id):
                                   (discord_id,)).fetchone() is not None
 
 
+def usage_stats():
+    """Aggregate counters for /stats: no keys, logins or tokens leave the database."""
+    now = int(time.time())
+    with conn() as connection:
+        row = connection.execute("""SELECT
+            (SELECT COUNT(*) FROM keys) AS keys_total,
+            (SELECT COUNT(*) FROM keys WHERE discord_id IS NOT NULL AND revoked=0) AS keys_active,
+            (SELECT COUNT(*) FROM accounts) AS accounts,
+            (SELECT COUNT(*) FROM accounts
+                WHERE token_hash IS NOT NULL AND session_expires_at>?) AS sessions""",
+            (now,)).fetchone()
+    return {name: int(row[name] or 0)
+            for name in ("keys_total", "keys_active", "accounts", "sessions")}
+
+
+def account_status(discord_id, cooldown_h):
+    """One account summary for /stats; deliberately free of hashes, tokens and keys."""
+    if not valid_discord(discord_id) or type(cooldown_h) is not int or not 0 <= cooldown_h <= 8760:
+        raise ValueError("invalid_status_request")
+    with conn() as connection:
+        row = connection.execute("""SELECT a.login,a.hwid,a.last_reset,k.revoked
+            FROM accounts a JOIN keys k USING(key) WHERE a.discord_id=?
+            ORDER BY a.created_at DESC,a.login LIMIT 1""", (discord_id,)).fetchone()
+        has_key = connection.execute("SELECT 1 FROM keys WHERE discord_id=? AND revoked=0 LIMIT 1",
+                                     (discord_id,)).fetchone() is not None
+    if row is None:
+        return {"key": has_key, "login": None, "bound": False, "revoked": False,
+                "next_reset": 0}
+    last = int(row["last_reset"] or 0)
+    return {"key": has_key and not row["revoked"], "login": row["login"],
+            "bound": bool(row["hwid"]), "revoked": bool(row["revoked"]),
+            "next_reset": last + cooldown_h * 3600 if last else 0}
+
+
 def valid_client_version(client_version, roblox_version, payload_sha256,
                          payload_size, payload_url):
     return isinstance(client_version, str) and VERSION_RE.fullmatch(client_version) and \
